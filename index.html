@@ -1,137 +1,93 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>痕跡スコープ</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>のぞき窓の部屋</title>
+<meta name="claude:search" content="スマホの向きに合わせて3Dの部屋を見回せるマジックウィンドウのデモ。指でドラッグしても見回せる。">
 <style>
-html,body{margin:0;height:100%;overflow:hidden;background:#14231f;color:#fff;font-family:system-ui,sans-serif}
-video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
-canvas{touch-action:none}
-.ui{position:fixed;left:16px;right:16px;bottom:calc(20px + env(safe-area-inset-bottom));text-align:center}
-p{margin:0 0 12px;text-shadow:0 1px 4px #000;line-height:1.6}
-button{font:inherit;font-weight:700;border:0;border-radius:999px;padding:14px 28px;background:#7dffd4;color:#08251b}
+html,body{margin:0;height:100%;overflow:hidden;background:#1d2a44;font-family:system-ui,sans-serif}
+canvas{display:block;touch-action:none}
+#ui{position:fixed;left:0;right:0;bottom:0;padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px));text-align:center;color:#fff;text-shadow:0 1px 3px #000}
+button{font:inherit;font-weight:700;border:0;border-radius:8px;padding:12px 20px;background:#ffd166;color:#1d2a44}
+p{margin:0 0 10px;font-size:14px}
 </style>
 </head>
 <body>
-<video id="v" autoplay playsinline muted></video>
-<canvas id="c"></canvas>
-<div class="ui">
-  <p id="msg">周りの安全を確認して、立ち止まって使ってください。</p>
-  <button id="btn">痕跡を探す</button>
-</div>
+<div id="ui"><p id="msg">指でドラッグしても見回せます。</p><button id="btn">スマホの向きで見回す</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
-const v = document.getElementById('v'), c = document.getElementById('c'), g = c.getContext('2d');
-const msg = document.getElementById('msg'), btn = document.getElementById('btn');
-const EYE = 1.4;            // スマホを持つ高さ(m)
-const rad = Math.PI / 180;
-let ori = {a:0, b:55, c:0}; // 端末の向き
-let hasSensor = false, started = false, prints = [];
+const scene=new THREE.Scene();
+const cam=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,0.1,100);
+const ren=new THREE.WebGLRenderer({antialias:true});
+ren.setPixelRatio(Math.min(devicePixelRatio,2));
+ren.setSize(innerWidth,innerHeight);
+document.body.prepend(ren.domElement);
 
-addEventListener('deviceorientation', e => {
-  if (e.beta === null) return;
-  const first = !hasSensor;
-  hasSensor = true;
-  ori = {a:e.alpha, b:e.beta, c:e.gamma};
-  if (first && started) place();
-});
+const mat=c=>new THREE.MeshLambertMaterial({color:c});
+function add(geo,color,x,y,z){const m=new THREE.Mesh(geo,mat(color));m.position.set(x,y,z);scene.add(m);return m}
+// 部屋（面の順: 右, 左, 天井, 床, 後ろ, 前）
+const walls=[0xe07a5f,0x81b29a,0x3d405b,0x8d6e52,0x9d8ec7,0x6a9fd8].map(c=>new THREE.MeshLambertMaterial({color:c,side:THREE.BackSide}));
+scene.add(new THREE.Mesh(new THREE.BoxGeometry(10,6,10),walls));
+const grid=new THREE.GridHelper(10,10,0xffffff,0xffffff);
+grid.position.y=-2.98;grid.material.opacity=0.25;grid.material.transparent=true;scene.add(grid);
+// 正面: 窓と月
+add(new THREE.PlaneGeometry(3,2),0x14213d,0,0.3,-4.98);
+add(new THREE.CircleGeometry(0.35,32),0xfff3b0,0.7,0.8,-4.96);
+// 家具
+add(new THREE.BoxGeometry(2,0.15,1.2),0xf2cc8f,0,-1.6,-3);
+[-0.85,0.85].forEach(x=>add(new THREE.BoxGeometry(0.15,1.4,0.15),0xf2cc8f,x,-2.3,-3));
+const toy=add(new THREE.TorusKnotGeometry(0.28,0.09,80,12),0xffd166,0,-1,-3);
+add(new THREE.SphereGeometry(0.8,32,16),0xf4f1de,3.5,-2.2,0);
+add(new THREE.ConeGeometry(0.8,2.4,24),0x2a9d8f,-3.5,-1.8,1);
+add(new THREE.BoxGeometry(1.4,1.4,1.4),0xe63946,0.5,-2.3,3.5);
+add(new THREE.SphereGeometry(0.4,24,12),0xffffff,0,2.5,0).material.emissive.set(0xffe8a3);
+scene.add(new THREE.AmbientLight(0xffffff,0.55));
+const light=new THREE.PointLight(0xffffff,0.7);light.position.set(0,2,0);scene.add(light);
 
-// 端末座標 → 世界座標の回転行列(x:東 y:北 z:上)
-function matrix() {
-  const x = ori.b*rad, y = ori.c*rad, z = ori.a*rad;
-  const cx=Math.cos(x), sx=Math.sin(x), cy=Math.cos(y), sy=Math.sin(y), cz=Math.cos(z), sz=Math.sin(z);
-  return [
-    [cz*cy - sz*sx*sy, -cx*sz, cy*sz*sx + cz*sy],
-    [cy*sz + cz*sx*sy,  cz*cx, sz*sy - cz*cy*sx],
-    [-cx*sy,            sx,    cx*cy]
-  ];
+let useSensor=false,data=null,yaw=0,pitch=0,offset=null,last=null;
+const euler=new THREE.Euler(),zee=new THREE.Vector3(0,0,1),up=new THREE.Vector3(0,1,0);
+const q0=new THREE.Quaternion(),q1=new THREE.Quaternion(-Math.SQRT1_2,0,0,Math.SQRT1_2),qy=new THREE.Quaternion();
+const rad=THREE.MathUtils.degToRad;
+const btn=document.getElementById('btn'),msg=document.getElementById('msg');
+
+function onOrient(e){
+  if(e.alpha===null||e.beta===null)return;
+  data=e;
+  if(!useSensor){useSensor=true;yaw=0;offset=null;msg.textContent='スマホを上下左右に向けてみてください。';btn.textContent='正面を合わせ直す'}
 }
-
-// 今向いている方向に足跡の列を置く
-function place() {
-  const m = matrix();
-  let fx = m[0][1] - m[0][2], fy = m[1][1] - m[1][2];
-  const len = Math.hypot(fx, fy) || 1;
-  fx /= len; fy /= len;
-  prints = [];
-  for (let i = 0; i < 12; i++) {
-    const d = 1 + i*0.45;
-    const side = (i % 2 ? 0.13 : -0.13) + Math.sin(i*0.35)*0.4;
-    prints.push({x: fx*d + fy*side, y: fy*d - fx*side, fx, fy, i});
-  }
-}
-
-// 足跡の上の1点を画面座標へ
-function project(p, across, along, m, f) {
-  const w = [p.x + p.fy*across + p.fx*along, p.y - p.fx*across + p.fy*along, -EYE];
-  const d = [0,1,2].map(j => m[0][j]*w[0] + m[1][j]*w[1] + m[2][j]*w[2]);
-  if (d[2] > -0.15) return null; // カメラの後ろ
-  return [innerWidth/2 + f*d[0]/-d[2], innerHeight/2 - f*d[1]/-d[2]];
-}
-
-function blob(p, cx, cy, rx, ry, m, f) {
-  const pts = [];
-  for (let k = 0; k < 16; k++) {
-    const t = k/16*Math.PI*2;
-    const q = project(p, cx + Math.cos(t)*rx, cy + Math.sin(t)*ry, m, f);
-    if (!q) return;
-    pts.push(q);
-  }
-  g.beginPath();
-  pts.forEach((q,k) => k ? g.lineTo(...q) : g.moveTo(...q));
-  g.closePath();
-  g.fill();
-}
-
-function draw(now) {
-  const r = devicePixelRatio || 1;
-  if (c.width !== Math.round(innerWidth*r) || c.height !== Math.round(innerHeight*r)) {
-    c.width = Math.round(innerWidth*r); c.height = Math.round(innerHeight*r);
-  }
-  g.setTransform(r,0,0,r,0,0);
-  g.clearRect(0,0,innerWidth,innerHeight);
-  const m = matrix();
-  const f = Math.max(innerWidth, innerHeight)/2 / Math.tan(32*rad);
-  g.fillStyle = '#7dffd4';
-  g.shadowColor = '#00ffb0';
-  g.shadowBlur = 18;
-  for (const p of prints) {
-    g.globalAlpha = 0.55 + 0.4*Math.sin(now/300 - p.i*0.6);
-    blob(p, 0,  0.045, 0.065, 0.085, m, f); // つま先側
-    blob(p, 0, -0.085, 0.045, 0.045, m, f); // かかと
-  }
-  requestAnimationFrame(draw);
-}
-
-// センサーがないPCではドラッグで見回せる
-c.addEventListener('pointermove', e => {
-  if (hasSensor || !e.buttons) return;
-  ori.a += e.movementX*0.2;
-  ori.b = Math.max(0, Math.min(120, ori.b + e.movementY*0.2));
-});
-
-btn.onclick = async () => {
-  if (started) { place(); return; }
-  btn.disabled = true;
-  let note = '下の地面にスマホを向けてみてください。';
-  // iPhoneはタップ直後に向きの許可を求める必要がある
-  if (window.DeviceOrientationEvent?.requestPermission) {
-    try {
-      if (await DeviceOrientationEvent.requestPermission() !== 'granted') note = '向きの利用が許可されていません。指でドラッグして見回せます。';
-    } catch { note = '向きの許可を取得できませんでした。'; }
-  }
-  try {
-    v.srcObject = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}, audio:false});
-  } catch {
-    note = 'カメラを使えません。HTTPSで開いて、カメラを許可してください。';
-  }
-  started = true;
-  place();
-  msg.textContent = note;
-  btn.textContent = '足跡を置き直す';
-  btn.disabled = false;
-  requestAnimationFrame(draw);
+btn.onclick=async()=>{
+  if(useSensor){offset=null;yaw=0;return}
+  try{
+    const D=window.DeviceOrientationEvent;
+    if(!D)throw 0;
+    if(D.requestPermission&&await D.requestPermission()!=='granted')throw 0;
+    addEventListener('deviceorientation',onOrient);
+    setTimeout(()=>{if(!useSensor)msg.textContent='センサーの反応がありません。この環境ではドラッグで見回してください。'},1500);
+  }catch(err){msg.textContent='センサーを使えません。ドラッグで見回してください。'}
 };
+const el=ren.domElement;
+el.onpointerdown=e=>{last=e;el.setPointerCapture(e.pointerId)};
+el.onpointerup=el.onpointercancel=()=>last=null;
+el.onpointermove=e=>{
+  if(!last)return;
+  yaw+=(e.clientX-last.clientX)*0.005;
+  if(!useSensor)pitch=Math.max(-1.4,Math.min(1.4,pitch+(e.clientY-last.clientY)*0.005));
+  last=e;
+};
+addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();ren.setSize(innerWidth,innerHeight)});
+
+ren.setAnimationLoop(t=>{
+  if(useSensor){
+    const screenAngle=rad((screen.orientation&&screen.orientation.angle)||window.orientation||0);
+    euler.set(rad(data.beta),rad(data.alpha),-rad(data.gamma),'YXZ');
+    cam.quaternion.setFromEuler(euler).multiply(q1).multiply(q0.setFromAxisAngle(zee,-screenAngle));
+    if(offset===null){const d=new THREE.Vector3(0,0,-1).applyQuaternion(cam.quaternion);offset=Math.atan2(d.x,d.z)+Math.PI}
+    cam.quaternion.premultiply(qy.setFromAxisAngle(up,yaw-offset));
+  }else cam.rotation.set(pitch,yaw,0,'YXZ');
+  toy.rotation.y=t*0.0008;
+  ren.render(scene,cam);
+});
 </script>
 </body>
 </html>
